@@ -31,7 +31,13 @@ if (process.argv[2] === "-h" || process.argv[2] === "--help") {
 
 Usage:
   usage-tracker           Start the daemon
+  usage-tracker -b        Start the daemon in background
+  usage-tracker --background
+                         Start the daemon in background
   usage-tracker usage     Print the current quota summary
+  usage-tracker usage --json
+                         Print the summary as JSON
+  usage-tracker upgrade   Upgrade the standalone binary
   usage-tracker -h        Show this help
   usage-tracker --help    Show this help
 
@@ -39,11 +45,35 @@ Configuration is set with UT_* environment variables. See README.md for details.
   process.exit(0);
 }
 
+if (process.argv[2] === "upgrade") {
+  const { upgrade } = await import("./upgrade.js");
+  try {
+    await upgrade(version);
+    process.exit(0);
+  } catch (err) {
+    console.error(`usage-tracker: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+}
+
+if (process.argv[2] === "-b" || process.argv[2] === "--background") {
+  const { startBackground } = await import("./background.js");
+  try {
+    const { pid, logPath } = startBackground();
+    console.log(`usage-tracker started in background (pid ${pid})`);
+    console.log(`logs: ${logPath}`);
+    process.exit(0);
+  } catch (err) {
+    console.error(`usage-tracker: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+}
+
 // CLI subcommand: `usage-tracker usage` queries the running daemon's summary
 // instead of starting a new daemon.
 if (process.argv[2] === "usage") {
   const { printSummary } = await import("./cli.js");
-  await printSummary(config);
+  await printSummary(config, process.argv[3] === "--json");
   process.exit(0);
 }
 

@@ -71,6 +71,37 @@ With the daemon running, query the key quota windows from the same binary:
 ./bin/usage-tracker usage
 ```
 
+For TUI/UI consumers, request the same `/v1/summary` payload as JSON. The command
+writes only valid JSON to stdout; operational errors remain on stderr:
+
+```bash
+./bin/usage-tracker usage --json
+```
+
+Start the daemon detached from the terminal when needed:
+
+```bash
+./bin/usage-tracker --background
+# `-b` is the short alias
+./bin/usage-tracker -b
+```
+
+The command prints the PID and writes daemon output to
+`~/.local/state/usage-tracker/daemon.log` on Linux/macOS. Stop it with the printed PID:
+
+```bash
+kill <PID>
+```
+
+Upgrade an installed standalone binary from the latest verified GitHub Release:
+
+```bash
+./bin/usage-tracker upgrade
+```
+
+`upgrade` verifies `SHA256SUMS` before replacing the executable. It is intended for
+standalone binaries; source installs should use the normal release installer.
+
 The daemon reads credentials from each CLI's standard location. No credentials = that
 provider reports `not configured`; the others keep working.
 

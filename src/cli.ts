@@ -13,17 +13,25 @@ function baseUrl(config: Config): string {
   return `http://${config.host}:${config.port}`;
 }
 
-function relativeWhen(iso: string | null | undefined): string {
+export function relativeWhen(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return "n/a";
   const then = Date.parse(iso);
   if (Number.isNaN(then)) return iso;
-  const diffMs = then - Date.now();
+  const diffMs = then - now;
   if (diffMs <= 0) return "resets now";
   const totalMin = Math.round(diffMs / 60000);
   if (totalMin < 60) return `in ${totalMin}min`;
-  const h = Math.floor(totalMin / 60);
+  const totalHours = Math.floor(totalMin / 60);
   const m = totalMin % 60;
-  return m > 0 ? `in ${h}h ${m}m` : `in ${h}h`;
+  if (totalHours >= 24) {
+    const d = Math.floor(totalHours / 24);
+    const h = totalHours % 24;
+    const parts = [`${d}d`];
+    if (h > 0) parts.push(`${h}h`);
+    if (m > 0) parts.push(`${m}m`);
+    return `in ${parts.join(" ")}`;
+  }
+  return m > 0 ? `in ${totalHours}h ${m}m` : `in ${totalHours}h`;
 }
 
 function fmtWindow(w: any): string {
@@ -37,14 +45,14 @@ function fmtWindow(w: any): string {
   return bits.join(" · ");
 }
 
-export async function printSummary(config: Config): Promise<void> {
+export async function printSummary(config: Config, jsonOutput = false, fetchImpl: typeof fetch = fetch): Promise<void> {
   const url = `${baseUrl(config)}/v1/summary`;
   const headers: Record<string, string> = { accept: "application/json" };
   if (config.apiToken) headers.authorization = `Bearer ${config.apiToken}`;
 
   let resp: Response;
   try {
-    resp = await fetch(url, { headers });
+    resp = await fetchImpl(url, { headers });
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     console.error(`usage-tracker: cannot reach daemon at ${baseUrl(config)} (${detail})`);
@@ -69,6 +77,11 @@ export async function printSummary(config: Config): Promise<void> {
     process.exit(1);
     return; // unreachable, satisfies type narrowing
   }
+  if (jsonOutput) {
+    console.log(JSON.stringify(body));
+    return;
+  }
+
   render(body);
 }
 
