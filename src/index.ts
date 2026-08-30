@@ -11,7 +11,11 @@ import { startScheduler } from "./scheduler.js";
 import { log } from "./log.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
+// Version is injected at build time via `process.env.UT_VERSION` (see
+// scripts/build.mjs); the runtime file read is a fallback for `bun run start`.
 const version: string = (() => {
+  const injected = process.env.UT_VERSION;
+  if (injected) return injected;
   try {
     const pkg = JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8")) as { version?: string };
     return pkg.version ?? "0.0.0";
@@ -23,12 +27,25 @@ const version: string = (() => {
 const config = resolveConfig();
 const store = new SnapshotStore(config.dbPath, config.historyLimit);
 const startTime = Date.now();
-const server = createServer({ store, providers, startTime, version, host: config.host, port: config.port });
+const server = createServer({ store, providers, startTime, version, host: config.host, port: config.port, apiToken: config.apiToken });
 
 const scheduler = startScheduler(providers, config, store);
 
 log.info(`usage-tracker v${version} listening on http://${config.host}:${config.port}`);
 log.info(`db: ${config.dbPath} | poll: ${config.pollIntervalMs}ms | timeout: ${config.requestTimeoutMs}ms`);
+log.info(`api auth: ${config.apiToken ? "enabled" : "disabled"}`);
+
+// Per-provider credential diagnostics. Only presence/absence and the path are
+// logged; token material is never logged.
+for (const provider of providers) {
+  const cred = provider.loadCredentials(config);
+  if (cred) {
+    const at = cred.source.type === "env" ? "env" : cred.source.path ?? "unknown";
+    log.info(`${provider.id}: credentials found (${at})`);
+  } else {
+    log.info(`${provider.id}: no credentials found`);
+  }
+}
 
 function shutdown(signal: string): void {
   log.info(`received ${signal}, shutting down`);

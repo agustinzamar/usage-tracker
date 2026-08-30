@@ -55,6 +55,7 @@ All optional, with sensible defaults:
 | `UT_CLAUDE_AUTH_DIR` | `$CLAUDE_CONFIG_DIR` → `~/.claude` | Claude `.credentials.json` dir |
 | `UT_OPENCODE_DATA_DIR` | `$OPENCODE_DATA_DIR` → `~/.local/share/opencode` | OpenCode `auth.json` dir |
 | `UT_LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
+| `UT_API_TOKEN` | _(unset)_ | Optional bearer token; when set, all endpoints require `Authorization: Bearer <token>` |
 
 ## HTTP API (read-only)
 
@@ -125,5 +126,6 @@ systemctl --user enable --now usage-tracker
   usage and from the OpenCode (TypeScript) product; only the Go-backed subscription path is supported.
 - OAuth refresh is best-effort: the credential stores provide no true compare-and-swap, so
   concurrent CLI writes are avoided by re-reading before writing, not guaranteed.
-- No authentication on the HTTP API by design; bind to loopback or front it with a proxy if
-  exposing beyond localhost.
+- The HTTP API is open on loopback by default. Set `UT_API_TOKEN` to require a
+  bearer token on every endpoint; otherwise bind to loopback or front it with a
+  proxy when exposing beyond localhost.

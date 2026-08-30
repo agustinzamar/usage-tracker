@@ -11,6 +11,15 @@ export interface ServerDeps {
   version: string;
   host: string;
   port: number;
+  apiToken?: string; // when set, all endpoints require Authorization: Bearer <token>
+}
+
+// Constant-time string comparison to avoid leaking token length/timing.
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -21,13 +30,26 @@ function json(body: unknown, status = 200): Response {
 }
 
 export function createServer(deps: ServerDeps) {
-  const { store, providers, startTime, version, host, port } = deps;
+  const { store, providers, startTime, version, host, port, apiToken } = deps;
   const providerIds = new Set(providers.map((p) => p.id));
 
   return Bun.serve({
     hostname: host,
     port,
     fetch(req) {
+      // Optional bearer auth. Version text is constant-time; the 401 body
+      // never echoes the token.
+      if (apiToken) {
+        const header = req.headers.get("authorization") ?? "";
+        const match = /^Bearer (.+)$/.exec(header);
+        if (!match || !timingSafeEqual(match[1], apiToken)) {
+          return new Response(JSON.stringify({ error: "unauthorized" }), {
+            status: 401,
+            headers: { "content-type": "application/json; charset=utf-8" },
+          });
+        }
+      }
+
       const url = new URL(req.url);
       const path = url.pathname;
 

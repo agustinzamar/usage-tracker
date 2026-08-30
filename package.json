@@ -6,7 +6,7 @@
   "scripts": {
     "start": "bun run src/index.ts",
     "dev": "bun run --watch src/index.ts",
-    "build": "bun build --compile --outfile bin/usage-tracker src/index.ts",
+    "build": "bun ./scripts/build.mjs",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },

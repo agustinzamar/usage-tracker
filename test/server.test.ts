@@ -51,4 +51,38 @@ describe("HTTP API", () => {
     server.stop();
     store.close();
   });
+
+  test("bearer auth: 401 without token, allowed with correct token", async () => {
+    const store = new SnapshotStore(tmpDb(), 100);
+    const server = createServer({
+      store,
+      providers,
+      startTime: Date.now(),
+      version: "1.0.0",
+      host: "127.0.0.1",
+      port: 0,
+      apiToken: "secret-token",
+    });
+    const base = `http://127.0.0.1:${server.port}`;
+
+    const noAuth = await fetch(`${base}/health`);
+    expect(noAuth.status).toBe(401);
+
+    const badToken = await fetch(`${base}/health`, {
+      headers: { authorization: "Bearer wrong-token" },
+    });
+    expect(badToken.status).toBe(401);
+
+    // 401 body must not echo the token.
+    const body = await noAuth.json();
+    expect(JSON.stringify(body)).not.toContain("secret-token");
+
+    const goodAuth = await fetch(`${base}/health`, {
+      headers: { authorization: "Bearer secret-token" },
+    });
+    expect(goodAuth.status).toBe(200);
+
+    server.stop();
+    store.close();
+  });
 });

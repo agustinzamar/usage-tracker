@@ -12,6 +12,7 @@ export interface Config {
   claudeAuthDir?: string; // dir containing .credentials.json
   opencodeDataDir?: string; // data dir containing auth.json
   historyLimit: number; // capped rows per provider in history table
+  apiToken?: string; // optional bearer token protecting the HTTP API
 }
 
 function intEnv(name: string, fallback: number): number {
@@ -66,5 +67,6 @@ export function resolveConfig(): Config {
     claudeAuthDir: resolveHome(claudeAuthDir),
     opencodeDataDir: resolveHome(opencodeDataDir),
     historyLimit: intEnv("UT_HISTORY_LIMIT", 100),
+    apiToken: strEnv("UT_API_TOKEN"),
   };
 }
