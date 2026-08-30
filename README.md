@@ -27,6 +27,12 @@ Bun install needed on the target machine). Run it directly:
 ./bin/usage-tracker
 ```
 
+With the daemon running, query the key quota windows from the same binary:
+
+```bash
+./bin/usage-tracker usage
+```
+
 The daemon reads credentials from each CLI's standard location. No credentials = that
 provider reports `not configured`; the others keep working.
 
@@ -62,6 +68,7 @@ All optional, with sensible defaults:
 - `GET /health` — daemon status, uptime, per-provider ok/stale/error.
 - `GET /v1/quotas` — latest snapshot per provider (provider registration order).
 - `GET /v1/quotas/:provider` — single provider (`codex`, `claude`, `opencode`); `404` if unknown or no snapshot.
+- `GET /v1/summary` — session, weekly, monthly, and Claude Sonnet usage percentages with reset times.
 
 ### Example
 

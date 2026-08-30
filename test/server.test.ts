@@ -52,6 +52,34 @@ describe("HTTP API", () => {
     store.close();
   });
 
+  test("GET /v1/summary projects key windows", async () => {
+    const store = new SnapshotStore(tmpDb(), 100);
+    store.putSnapshot({
+      provider: "opencode",
+      plan: "Go",
+      windows: [
+        { label: "Monthly", usedPercent: 10, resetsAt: "2026-03-01T00:00:00Z" },
+        { label: "Session", usedPercent: 50, resetsAt: "2026-01-02T00:00:00Z" },
+        { label: "Weekly", usedPercent: 30, resetsAt: "2026-01-07T00:00:00Z" },
+      ],
+      fetchedAt: "2026-01-01T00:00:00Z",
+      stale: false,
+      error: null,
+    });
+
+    const server = createServer({ store, providers, startTime: Date.now(), version: "9.9.9", host: "127.0.0.1", port: 0 });
+    const base = `http://127.0.0.1:${server.port}`;
+
+    const sum = (await (await fetch(`${base}/v1/summary`)).json()) as any;
+    expect(sum.providers.opencode.entry.plan).toBe("Go");
+    expect(sum.providers.opencode.windows.map((w: any) => w.key)).toEqual(["session", "weekly", "monthly"]);
+    expect(sum.providers.opencode.windows[0].usedPercent).toBe(50);
+    expect(sum.providers.opencode.windows[2].resetsAt).toBe("2026-03-01T00:00:00Z");
+
+    server.stop();
+    store.close();
+  });
+
   test("bearer auth: 401 without token, allowed with correct token", async () => {
     const store = new SnapshotStore(tmpDb(), 100);
     const server = createServer({

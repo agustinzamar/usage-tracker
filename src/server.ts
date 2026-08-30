@@ -1,8 +1,9 @@
 // Minimal read-only JSON HTTP API. Bind loopback by default (config.host).
-// Endpoints: GET /health, GET /v1/quotas, GET /v1/quotas/:provider
+// Endpoints: GET /health, GET /v1/quotas, GET /v1/quotas/:provider, GET /v1/summary
 
 import type { SnapshotStore } from "./store.js";
 import type { Provider } from "./types.js";
+import { summarizeSnapshot } from "./summary.js";
 
 export interface ServerDeps {
   store: SnapshotStore;
@@ -98,6 +99,21 @@ export function createServer(deps: ServerDeps) {
           return json({ error: `no snapshot for provider: ${id}` }, 404);
         }
         return json(snap);
+      }
+
+      if (path === "/v1/summary" && req.method === "GET") {
+        const snapshots = store.getAllSnapshots();
+        const byId: Record<string, unknown> = {};
+        for (const p of providers) {
+          const snap = snapshots[p.id];
+          byId[p.id] = snap ? summarizeSnapshot(snap) : null;
+        }
+        const latest = providers
+          .map((p) => snapshots[p.id]?.fetchedAt)
+          .filter((v): v is string => !!v)
+          .sort()
+          .pop();
+        return json({ fetchedAt: latest ?? null, providers: byId });
       }
 
       return json({ error: "not found" }, 404);

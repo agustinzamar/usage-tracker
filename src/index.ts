@@ -25,6 +25,15 @@ const version: string = (() => {
 })();
 
 const config = resolveConfig();
+
+// CLI subcommand: `usage-tracker usage` queries the running daemon's summary
+// instead of starting a new daemon.
+if (process.argv[2] === "usage") {
+  const { printSummary } = await import("./cli.js");
+  await printSummary(config);
+  process.exit(0);
+}
+
 const store = new SnapshotStore(config.dbPath, config.historyLimit);
 const startTime = Date.now();
 const server = createServer({ store, providers, startTime, version, host: config.host, port: config.port, apiToken: config.apiToken });
