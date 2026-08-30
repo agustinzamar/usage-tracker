@@ -18,6 +18,31 @@ bun test           # unit tests (mock fetch + temp credentials)
 bun run typecheck  # tsc --noEmit
 ```
 
+## Install from GitHub Releases
+
+Pre-built binaries are available for Linux (x64/arm64), macOS (x64/arm64), and Windows (x64)
+on the [Releases](https://github.com/agustinzamar/usage-tracker/releases) page.
+
+**Linux / macOS:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/agustinzamar/usage-tracker/main/install.sh | bash
+# or a specific version:
+curl -fsSL ... | bash -s -- --version 0.2.0
+```
+
+Installs to `~/.local/bin` by default. SHA256 checksums are verified automatically.
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/agustinzamar/usage-tracker/main/install.ps1 | iex
+# or a specific version:
+.\install.ps1 -Version 0.2.0
+```
+
+Installs to `~\.local\bin` by default.
+
 ## Standalone binary
 
 `bun run build` produces a self-contained executable at `bin/usage-tracker` (no separate
@@ -26,6 +51,19 @@ Bun install needed on the target machine). Run it directly:
 ```bash
 ./bin/usage-tracker
 ```
+
+### Cross-compilation
+
+Build for a specific platform without needing that OS/arch:
+
+```bash
+bun run build -- --target=bun-darwin-arm64 --outfile=bin/usage-tracker-mac-arm64
+bun run build -- --target=bun-linux-arm64  --outfile=bin/usage-tracker-linux-arm64
+bun run build -- --target=bun-windows-x64  --outfile=bin/usage-tracker.exe
+```
+
+Supported targets: `bun-linux-x64`, `bun-linux-arm64`, `bun-darwin-x64`,
+`bun-darwin-arm64`, `bun-windows-x64`.
 
 With the daemon running, query the key quota windows from the same binary:
 
@@ -91,6 +129,18 @@ curl http://127.0.0.1:8787/v1/quotas/codex
   "extra": { "credits": { "usd": 4, "count": 100 } }
 }
 ```
+
+## Release
+
+Push a version tag to trigger the release workflow:
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+This builds binaries for all supported platforms, computes SHA256SUMS, and publishes
+a GitHub Release with the artifacts. The install scripts download from these releases.
 
 ## systemd user service
 

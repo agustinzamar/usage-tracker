@@ -1,0 +1,117 @@
+# Build and publish standalone binaries on version tags (v*).
+#
+# Produces stable artifact names for each Bun-supported platform and a
+# SHA256SUMS file. The install scripts download these from GitHub Releases.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  BUN_VERSION: "1.4.0"
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: bun-linux-x64
+            os: ubuntu-latest
+            artifact: usage-tracker-linux-x64
+            binary: usage-tracker
+          - target: bun-linux-arm64
+            os: ubuntu-latest
+            artifact: usage-tracker-linux-arm64
+            binary: usage-tracker
+          - target: bun-darwin-x64
+            os: macos-latest
+            artifact: usage-tracker-darwin-x64
+            binary: usage-tracker
+          - target: bun-darwin-arm64
+            os: macos-latest
+            artifact: usage-tracker-darwin-arm64
+            binary: usage-tracker
+          - target: bun-windows-x64
+            os: windows-latest
+            artifact: usage-tracker-windows-x64.exe
+            binary: usage-tracker.exe
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - run: bun install --frozen-lockfile
+
+      - name: Build binary
+        run: bun run build -- --target=${{ matrix.target }} --outfile=${{ matrix.binary }}
+
+      - name: Rename for release
+        shell: bash
+        run: cp ${{ matrix.binary }} ${{ matrix.artifact }}
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}
+
+  release:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: artifacts
+
+      - name: Collect binaries
+        run: |
+          mkdir -p release
+          # Move each artifact (single file) into release/
+          for dir in artifacts/*/; do
+            files=("$dir"*)
+            if [ "${#files[@]}" -ne 1 ]; then
+              echo "Expected exactly one file in $dir" >&2
+              exit 1
+            fi
+            cp -- "${files[0]}" release/
+          done
+          for asset in \
+            usage-tracker-linux-x64 \
+            usage-tracker-linux-arm64 \
+            usage-tracker-darwin-x64 \
+            usage-tracker-darwin-arm64 \
+            usage-tracker-windows-x64.exe; do
+            if [ ! -f "release/$asset" ]; then
+              echo "Missing release asset: $asset" >&2
+              exit 1
+            fi
+          done
+          ls -la release/
+
+      - name: Compute SHA256SUMS
+        working-directory: release
+        run: |
+          # Deterministic, safe glob — no ls parsing; sort guarantees stable order
+          sha256sum usage-tracker-* | LC_ALL=C sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          generate_release_notes: true
+          files: |
+            release/*
