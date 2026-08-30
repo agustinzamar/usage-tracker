@@ -2,7 +2,9 @@
 // Source: /tmp/opencode/openusage/Sources/OpenUsage/Providers/Claude
 
 import type { CredentialState, HttpResponse, Provider, ProviderContext, UsageWindow } from "../types.js";
+import type { CredentialSource } from "../types.js";
 import type { Config } from "../types.js";
+import { spawnSync } from "node:child_process";
 import { httpRequest, toNumber, clampPercent, parseResetTime, toIso } from "../util.js";
 import { readJsonIfPresent, readTextIfPresent, safeUpdateCredentialJson } from "../credentials.js";
 
@@ -11,6 +13,29 @@ const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 const CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const SCOPE = "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
 const BETA = "oauth-2025-04-20";
+const KEYCHAIN_BIN = "/usr/bin/security";
+const KEYCHAIN_SERVICE = "Claude Code-credentials";
+
+export interface SecurityCommandResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+export type SecurityCommandRunner = (args: readonly string[]) => SecurityCommandResult;
+
+const defaultSecurityCommandRunner: SecurityCommandRunner = (args) => {
+  const result = spawnSync(KEYCHAIN_BIN, [...args], {
+    encoding: "utf8",
+    timeout: 5000,
+    maxBuffer: 1024 * 1024,
+  });
+  return {
+    status: result.status,
+    stdout: typeof result.stdout === "string" ? result.stdout : "",
+    stderr: typeof result.stderr === "string" ? result.stderr : "",
+  };
+};
 
 interface ClaudeCredentials {
   claudeAiOauth?: {
@@ -21,6 +46,12 @@ interface ClaudeCredentials {
     rateLimitTier?: string;
     scopes?: string[];
     refreshTokenExpiresAt?: number;
+    access_token?: string;
+    refresh_token?: string;
+    expires_at?: number;
+    subscription_type?: string;
+    rate_limit_tier?: string;
+    scope?: string[];
   };
   [k: string]: unknown;
 }
@@ -39,24 +70,17 @@ export const claudeProvider: Provider = {
         claudeOauth: { accessToken: envToken },
       };
     }
+
+    // Claude Code stores subscription OAuth credentials in the macOS Keychain.
+    // Prefer it to the file because an old file can remain after macOS migration.
+    if (process.platform === "darwin") {
+      const keychain = loadClaudeKeychainCredentials();
+      if (keychain) return keychain;
+    }
+
     const path = `${config.claudeAuthDir}/.credentials.json`;
     const creds = readJsonIfPresent(path) as ClaudeCredentials | null;
-    const oauth = (creds as any)?.claudeAiOauth;
-    const accessToken: string | undefined = oauth?.accessToken ?? oauth?.access_token;
-    if (!creds || !accessToken) return null;
-    return {
-      provider: "claude",
-      source: { type: "file", path },
-      claudeOauth: {
-        accessToken,
-        refreshToken: oauth?.refreshToken ?? oauth?.refresh_token,
-        expiresAt: oauth?.expiresAt ?? (typeof oauth?.expires_at === "number" ? oauth.expires_at : undefined),
-        subscriptionType: oauth?.subscriptionType ?? oauth?.subscription_type,
-        rateLimitTier: oauth?.rateLimitTier ?? oauth?.rate_limit_tier,
-        scopes: oauth?.scopes ?? oauth?.scope,
-        refreshTokenExpiresAt: oauth?.refreshTokenExpiresAt,
-      },
-    };
+    return stateFromClaudeCredentials(creds, { type: "file", path });
   },
 
   needsRefresh(cred: CredentialState): boolean {
@@ -71,11 +95,14 @@ export const claudeProvider: Provider = {
       throw new Error("claude: env credential cannot be refreshed");
     }
     const path = cred.source.path;
-    if (!path) throw new Error("claude: missing credential path");
+    if (!path && cred.source.type !== "keychain") throw new Error("claude: missing credential path");
     const refreshToken = cred.claudeOauth?.refreshToken;
     if (!refreshToken) throw new Error("claude: no refresh token available");
+    if (cred.source.type === "keychain") {
+      throw new Error("claude: keychain credential refresh is unavailable; re-authenticate with Claude Code");
+    }
 
-    const beforeText = readTextIfPresent(path);
+    const beforeText = path ? readTextIfPresent(path) : null;
     const fetchImpl = ctx.fetchImpl ?? fetch;
     const resp = await httpRequest(
       fetchImpl,
@@ -100,16 +127,18 @@ export const claudeProvider: Provider = {
     }
     const expiresIn = toNumber(data.expires_in);
     const expiresAt = expiresIn !== undefined ? Date.now() + expiresIn * 1000 : cred.claudeOauth?.expiresAt;
-    const updated = mergeOauth(beforeText, {
-      accessToken,
-      refreshToken: data.refresh_token,
-      expiresAt,
-    });
-    const result = safeUpdateCredentialJson(path, () => updated, beforeText);
-    if (!result.written) {
-      // Rotated token was NOT persisted: fail so the next poll reloads the file
-      // rather than proceeding with an in-memory token the store doesn't have.
-      throw new Error("claude: credential file changed concurrently, aborting refresh");
+    if (path) {
+      const updated = mergeOauth(beforeText, {
+        accessToken,
+        refreshToken: data.refresh_token,
+        expiresAt,
+      });
+      const result = safeUpdateCredentialJson(path, () => updated, beforeText);
+      if (!result.written) {
+        // Rotated token was NOT persisted: fail so the next poll reloads the file
+        // rather than proceeding with an in-memory token the store doesn't have.
+        throw new Error("claude: credential file changed concurrently, aborting refresh");
+      }
     }
     return {
       ...cred,
@@ -174,6 +203,70 @@ export const claudeProvider: Provider = {
     return { plan, windows, extra: Object.keys(extra).length ? extra : null };
   },
 };
+
+export interface ClaudeKeychainOptions {
+  account?: string;
+  service?: string;
+  platform?: NodeJS.Platform;
+  run?: SecurityCommandRunner;
+}
+
+// Reads Claude Code's generic-password item without a shell. This is exported
+// so Linux tests can exercise the macOS path with a fake command runner.
+export function loadClaudeKeychainCredentials(options: ClaudeKeychainOptions = {}): CredentialState | null {
+  if ((options.platform ?? process.platform) !== "darwin") return null;
+
+  const service = options.service ?? KEYCHAIN_SERVICE;
+  const account = options.account ?? process.env.USER ?? "";
+  const commands: string[][] = [];
+  if (account) commands.push(["find-generic-password", "-a", account, "-s", service, "-w"]);
+  commands.push(["find-generic-password", "-s", service, "-w"]);
+
+  const run = options.run ?? defaultSecurityCommandRunner;
+  for (const args of commands) {
+    const result = run(args);
+    if (result.status === 44) continue; // security: item not found
+    if (result.status !== 0) {
+      throw new Error(`claude: keychain lookup failed (status ${result.status ?? "unknown"})`);
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(result.stdout.trim());
+    } catch {
+      throw new Error("claude: keychain credential is not valid JSON");
+    }
+    const source: CredentialSource = {
+      type: "keychain",
+      service,
+      account: args.includes("-a") ? account : undefined,
+      keychainScope: args.includes("-a") ? "current-user" : "legacy",
+    };
+    const credentials = stateFromClaudeCredentials(parsed, source);
+    if (!credentials) continue;
+    return credentials;
+  }
+  return null;
+}
+
+function stateFromClaudeCredentials(creds: unknown, source: CredentialSource): CredentialState | null {
+  const oauth = (creds as ClaudeCredentials | null)?.claudeAiOauth;
+  const accessToken = oauth?.accessToken ?? oauth?.access_token;
+  if (typeof accessToken !== "string" || accessToken.length === 0) return null;
+  return {
+    provider: "claude",
+    source,
+    claudeOauth: {
+      accessToken,
+      refreshToken: oauth?.refreshToken ?? oauth?.refresh_token,
+      expiresAt: oauth?.expiresAt ?? (typeof oauth?.expires_at === "number" ? oauth.expires_at : undefined),
+      subscriptionType: oauth?.subscriptionType ?? oauth?.subscription_type,
+      rateLimitTier: oauth?.rateLimitTier ?? oauth?.rate_limit_tier,
+      scopes: oauth?.scopes ?? oauth?.scope,
+      refreshTokenExpiresAt: oauth?.refreshTokenExpiresAt,
+    },
+  };
+}
 
 function meterWindow(label: string, m: any, _resp: HttpResponse): UsageWindow {
   return {

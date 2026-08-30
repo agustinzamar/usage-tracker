@@ -26,6 +26,19 @@ const version: string = (() => {
 
 const config = resolveConfig();
 
+if (process.argv[2] === "-h" || process.argv[2] === "--help") {
+  console.log(`usage-tracker — poll provider quotas and serve a local HTTP API
+
+Usage:
+  usage-tracker           Start the daemon
+  usage-tracker usage     Print the current quota summary
+  usage-tracker -h        Show this help
+  usage-tracker --help    Show this help
+
+Configuration is set with UT_* environment variables. See README.md for details.`);
+  process.exit(0);
+}
+
 // CLI subcommand: `usage-tracker usage` queries the running daemon's summary
 // instead of starting a new daemon.
 if (process.argv[2] === "usage") {
@@ -44,12 +57,12 @@ log.info(`usage-tracker v${version} listening on http://${config.host}:${config.
 log.info(`db: ${config.dbPath} | poll: ${config.pollIntervalMs}ms | timeout: ${config.requestTimeoutMs}ms`);
 log.info(`api auth: ${config.apiToken ? "enabled" : "disabled"}`);
 
-// Per-provider credential diagnostics. Only presence/absence and the path are
-// logged; token material is never logged.
+// Per-provider credential diagnostics. Only presence/absence and a source label
+// are logged; token material and credential paths are never logged.
 for (const provider of providers) {
   const cred = provider.loadCredentials(config);
   if (cred) {
-    const at = cred.source.type === "env" ? "env" : cred.source.path ?? "unknown";
+    const at = cred.source.type === "env" ? "env" : cred.source.type === "keychain" ? "macOS Keychain" : "credential file";
     log.info(`${provider.id}: credentials found (${at})`);
   } else {
     log.info(`${provider.id}: no credentials found`);

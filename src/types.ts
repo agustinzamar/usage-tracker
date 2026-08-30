@@ -33,11 +33,14 @@ export interface ProviderSnapshot {
   extra?: Record<string, unknown> | null; // sanitized provider-specific payload
 }
 
-export type CredentialSourceType = "file" | "env";
+export type CredentialSourceType = "file" | "env" | "keychain";
 
 export interface CredentialSource {
   type: CredentialSourceType;
   path?: string; // present for type === "file"
+  service?: string; // present for type === "keychain"
+  account?: string; // present when the keychain lookup used an account
+  keychainScope?: "current-user" | "legacy"; // present for type === "keychain"
 }
 
 // Unified credential state. Each provider populates only its own slice.

@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codexProvider } from "../src/providers/codex.js";
-import { claudeProvider } from "../src/providers/claude.js";
+import { claudeProvider, loadClaudeKeychainCredentials } from "../src/providers/claude.js";
 import { opencodeProvider } from "../src/providers/opencode.js";
 import { readJsonIfPresent } from "../src/credentials.js";
 import type { CredentialState, HttpResponse } from "../src/types.js";
@@ -96,6 +96,7 @@ describe("codex provider", () => {
     expect(mapped.extra?.credits).toEqual({ usd: 4, count: 100 });
   });
 });
+
 
 describe("claude provider", () => {
   test("loadCredentials reads .credentials.json", () => {
@@ -376,6 +377,108 @@ describe("claude provider: real camelCase file format", () => {
   });
 });
 
+describe("claude provider: macOS Keychain", () => {
+  const keychainJson = JSON.stringify({
+    claudeAiOauth: {
+      accessToken: "KEYCHAIN_ACCESS",
+      refreshToken: "KEYCHAIN_REFRESH",
+      subscriptionType: "pro",
+    },
+  });
+
+  test("loads current-user item with exact security arguments", () => {
+    const calls: string[][] = [];
+    const cred = loadClaudeKeychainCredentials({
+      platform: "darwin",
+      account: "alice",
+      run: (args) => {
+        calls.push([...args]);
+        return { status: 0, stdout: keychainJson, stderr: "" };
+      },
+    });
+    expect(calls).toEqual([["find-generic-password", "-a", "alice", "-s", "Claude Code-credentials", "-w"]]);
+    expect(cred?.source).toEqual({ type: "keychain", service: "Claude Code-credentials", account: "alice", keychainScope: "current-user" });
+    expect(cred?.claudeOauth?.accessToken).toBe("KEYCHAIN_ACCESS");
+    expect(cred?.claudeOauth?.subscriptionType).toBe("pro");
+  });
+
+  test("falls back to legacy service-only lookup after not-found", () => {
+    const calls: string[][] = [];
+    const cred = loadClaudeKeychainCredentials({
+      platform: "darwin",
+      account: "alice",
+      run: (args) => {
+        calls.push([...args]);
+        return calls.length === 1 ? { status: 44, stdout: "", stderr: "" } : { status: 0, stdout: keychainJson, stderr: "" };
+      },
+    });
+    expect(calls).toEqual([
+      ["find-generic-password", "-a", "alice", "-s", "Claude Code-credentials", "-w"],
+      ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
+    ]);
+    expect(cred?.source).toEqual({ type: "keychain", service: "Claude Code-credentials", keychainScope: "legacy" });
+  });
+
+  test("returns null for missing keychain item and rejects malformed/error results", () => {
+    const missing = loadClaudeKeychainCredentials({ platform: "darwin", account: "alice", run: () => ({ status: 44, stdout: "", stderr: "" }) });
+    expect(missing).toBeNull();
+
+    expect(() =>
+      loadClaudeKeychainCredentials({ platform: "darwin", account: "alice", run: () => ({ status: 0, stdout: "not-json", stderr: "" }) }),
+    ).toThrow(/not valid JSON/);
+    expect(() =>
+      loadClaudeKeychainCredentials({ platform: "darwin", account: "alice", run: () => ({ status: 36, stdout: "", stderr: "denied" }) }),
+    ).toThrow(/status 36/);
+  });
+
+  test("rejects Keychain refresh before any network request", async () => {
+    const cred: CredentialState = {
+      provider: "claude",
+      source: { type: "keychain", service: "Claude Code-credentials", keychainScope: "current-user" },
+      claudeOauth: { accessToken: "KEYCHAIN_ACCESS", refreshToken: "KEYCHAIN_REFRESH" },
+    };
+    let fetchCalls = 0;
+    const fetchImpl = (async () => {
+      fetchCalls += 1;
+      return jsonResponse({ access_token: "ROTATED", refresh_token: "ROTATED_REFRESH" });
+    }) as unknown as typeof fetch;
+    let threw = "";
+    try {
+      await claudeProvider.refresh!(cred, { config: { requestTimeoutMs: 5000 } as any, fetchImpl, now: () => new Date() });
+    } catch (e) {
+      threw = (e as Error).message;
+    }
+    expect(fetchCalls).toBe(0);
+    expect(threw).toBe("claude: keychain credential refresh is unavailable; re-authenticate with Claude Code");
+  });
+
+  test("rejects numeric and object access tokens before falling back safely", () => {
+    for (const accessToken of [123, { nested: "token" }]) {
+      const calls: string[][] = [];
+      const cred = loadClaudeKeychainCredentials({
+        platform: "darwin",
+        account: "alice",
+        run: (args) => {
+          calls.push([...args]);
+          return calls.length === 1
+            ? { status: 0, stdout: JSON.stringify({ claudeAiOauth: { accessToken, refreshToken: "BAD" } }), stderr: "" }
+            : { status: 0, stdout: keychainJson, stderr: "" };
+        },
+      });
+      expect(calls).toHaveLength(2);
+      expect(cred?.source.keychainScope).toBe("legacy");
+      expect(cred?.claudeOauth?.accessToken).toBe("KEYCHAIN_ACCESS");
+    }
+  });
+
+  test("does not invoke security outside macOS", () => {
+    let called = false;
+    const cred = loadClaudeKeychainCredentials({ platform: "linux", run: () => ((called = true), { status: 0, stdout: keychainJson, stderr: "" }) });
+    expect(cred).toBeNull();
+    expect(called).toBe(false);
+  });
+});
+
 describe("codex provider: auth path resolution", () => {
   const baseCfg = { claudeAuthDir: "", opencodeDataDir: "" } as any;
 
@@ -465,4 +568,3 @@ describe("codex provider: defensive errors + needsRefresh", () => {
     }
   });
 });
-
