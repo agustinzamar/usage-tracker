@@ -1,0 +1,129 @@
+# usage-tracker
+
+A headless daemon that reuses the existing sessions of **Codex CLI**, **Claude Code**,
+and **OpenCode Go**, polls their usage/quota endpoints on a configurable interval, and
+exposes the latest snapshot over a minimal read-only HTTP API for future CLI/TUI/UI clients.
+
+Built with **Bun + TypeScript**. No external runtime dependencies (uses `Bun.serve`,
+`bun:sqlite`, `fetch`, and `fs` only).
+
+## Setup
+
+```bash
+bun install        # installs typescript + @types/bun (dev only)
+bun run start      # run the daemon (foreground)
+bun run dev        # run with --watch
+bun run build      # compile a standalone binary to bin/usage-tracker
+bun test           # unit tests (mock fetch + temp credentials)
+bun run typecheck  # tsc --noEmit
+```
+
+## Standalone binary
+
+`bun run build` produces a self-contained executable at `bin/usage-tracker` (no separate
+Bun install needed on the target machine). Run it directly:
+
+```bash
+./bin/usage-tracker
+```
+
+The daemon reads credentials from each CLI's standard location. No credentials = that
+provider reports `not configured`; the others keep working.
+
+- **Codex**: set `UT_CODEX_AUTH_DIR` (or `CODEX_HOME`) to pin a single `auth.json`
+  directory. Without it, the daemon searches `~/.config/codex/auth.json` then
+  `~/.codex/auth.json` and uses the first file with a usable OAuth token.
+- **Claude Code**: the live `.credentials.json` uses camelCase
+  (`claudeAiOauth.accessToken` etc.). A `CLAUDE_CODE_OAUTH_TOKEN` env var is also
+  accepted as a credential; it is used as-is and is **never written to disk or
+  refreshed** (and never logged).
+
+## Configuration (environment variables)
+
+All optional, with sensible defaults:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `UT_HOST` | `127.0.0.1` | Bind address (loopback by default) |
+| `UT_PORT` | `8787` | HTTP port |
+| `UT_POLL_INTERVAL_MS` | `300000` | Poll interval (5 min) |
+| `UT_REQUEST_TIMEOUT_MS` | `10000` | Per-request timeout |
+| `UT_DB_PATH` | `~/.local/share/usage-tracker/usage-tracker.db` | SQLite file (0600) |
+| `UT_HISTORY_LIMIT` | `100` | Bounded history rows per provider |
+| `UT_CODEX_AUTH_DIR` | `$CODEX_HOME` (single override) → search `~/.config/codex/auth.json` then `~/.codex/auth.json` | Codex `auth.json` dir |
+| `CLAUDE_CODE_OAUTH_TOKEN` | _(unset)_ | Env-sourced Claude token; used as-is, never persisted or refreshed |
+| `UT_CLAUDE_AUTH_DIR` | `$CLAUDE_CONFIG_DIR` → `~/.claude` | Claude `.credentials.json` dir |
+| `UT_OPENCODE_DATA_DIR` | `$OPENCODE_DATA_DIR` → `~/.local/share/opencode` | OpenCode `auth.json` dir |
+| `UT_LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
+
+## HTTP API (read-only)
+
+- `GET /health` — daemon status, uptime, per-provider ok/stale/error.
+- `GET /v1/quotas` — latest snapshot per provider (provider registration order).
+- `GET /v1/quotas/:provider` — single provider (`codex`, `claude`, `opencode`); `404` if unknown or no snapshot.
+
+### Example
+
+```bash
+curl http://127.0.0.1:8787/v1/quotas/codex
+```
+
+```json
+{
+  "provider": "codex",
+  "plan": "Pro 5x",
+  "windows": [
+    { "label": "Session", "usedPercent": 42, "resetsAt": "2026-...", "periodMs": 18000000 },
+    { "label": "Weekly",  "usedPercent": 10, "resetsAt": "2026-...", "periodMs": 604800000 },
+    { "label": "Credits", "used": 100, "unit": "count" }
+  ],
+  "fetchedAt": "2026-...",
+  "stale": false,
+  "error": null,
+  "extra": { "credits": { "usd": 4, "count": 100 } }
+}
+```
+
+## systemd user service
+
+`~/.config/systemd/user/usage-tracker.service`:
+
+```ini
+[Unit]
+Description=usage-tracker daemon
+After=network-online.target
+
+[Service]
+ExecStart=%h/.bun/bin/bun run /path/to/usage-tracker/src/index.ts
+Restart=on-failure
+Environment=UT_HOST=127.0.0.1 UT_PORT=8787
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now usage-tracker
+```
+
+## Security
+
+- Binds loopback by default; tokens never enter SQLite, logs, or the API.
+- Credential files are written atomically (temp + rename, `0600`); token rotation uses
+  compare-before-write so a concurrent CLI edit is never clobbered, and unknown JSON
+  fields are preserved.
+- Public errors are sanitized (no secrets).
+
+## Limitations
+
+- The Codex/Claude/OpenCode Go usage endpoints are **not officially documented**; this
+  tracks the request/response shapes used by OpenUsage and may need adjustment if a CLI
+  changes its contract.
+- **OpenCode Go** uses the `opencode-go` key and the Zen Go endpoint
+  (`https://opencode.ai/zen/go/v1/usage`). It is distinct from OpenCode's own BYO/self-hosted
+  usage and from the OpenCode (TypeScript) product; only the Go-backed subscription path is supported.
+- OAuth refresh is best-effort: the credential stores provide no true compare-and-swap, so
+  concurrent CLI writes are avoided by re-reading before writing, not guaranteed.
+- No authentication on the HTTP API by design; bind to loopback or front it with a proxy if
+  exposing beyond localhost.

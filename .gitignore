@@ -1,0 +1,23 @@
+# Build / runtime
+node_modules/
+*.log
+bin/
+
+# usage-tracker runtime artifacts (our own, not user credentials)
+usage-tracker.db
+usage-tracker.db-*
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Local-only metadata (not user credentials)
+.atl/
+.codegraph/
+
+# OS
+.DS_Store
+
+# editor
+.idea/
+.vscode/
