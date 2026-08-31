@@ -61,16 +61,6 @@ export const claudeProvider: Provider = {
   displayName: "Claude Code",
 
   loadCredentials(config: Config): CredentialState | null {
-    // Env-sourced credential: never persisted or refreshed, never logged.
-    const envToken = process.env.CLAUDE_CODE_OAUTH_TOKEN;
-    if (envToken && envToken.length > 0) {
-      return {
-        provider: "claude",
-        source: { type: "env" },
-        claudeOauth: { accessToken: envToken },
-      };
-    }
-
     // Claude Code stores subscription OAuth credentials in the macOS Keychain.
     // Prefer it to the file because an old file can remain after macOS migration.
     if (process.platform === "darwin") {
@@ -80,7 +70,20 @@ export const claudeProvider: Provider = {
 
     const path = `${config.claudeAuthDir}/.credentials.json`;
     const creds = readJsonIfPresent(path) as ClaudeCredentials | null;
-    return stateFromClaudeCredentials(creds, { type: "file", path });
+    const file = stateFromClaudeCredentials(creds, { type: "file", path });
+    if (file) return file;
+
+    // Env-sourced credential is only a fallback: never persisted or refreshed,
+    // never logged.
+    const envToken = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    if (envToken && envToken.length > 0) {
+      return {
+        provider: "claude",
+        source: { type: "env" },
+        claudeOauth: { accessToken: envToken },
+      };
+    }
+    return null;
   },
 
   needsRefresh(cred: CredentialState): boolean {

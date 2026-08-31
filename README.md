@@ -78,20 +78,30 @@ writes only valid JSON to stdout; operational errors remain on stderr:
 ./bin/usage-tracker usage --json
 ```
 
-Start the daemon detached from the terminal when needed:
+The standalone binary runs in the foreground with no command. Use `start` to
+launch a detached daemon, `stop` to terminate the daemon with `SIGTERM`, and
+`restart` to run both commands in order:
+
+```bash
+./bin/usage-tracker start
+./bin/usage-tracker stop
+./bin/usage-tracker restart
+```
+
+The `-b` and `--background` flags remain compatible aliases for `start`:
 
 ```bash
 ./bin/usage-tracker --background
-# `-b` is the short alias
 ./bin/usage-tracker -b
 ```
 
-The command prints the PID and writes daemon output to
-`~/.local/state/usage-tracker/daemon.log` on Linux/macOS. Stop it with the printed PID:
-
-```bash
-kill <PID>
-```
+The daemon writes output to `~/.local/state/usage-tracker/daemon.log` and its
+PID to `~/.local/state/usage-tracker/daemon.pid` on Linux/macOS. On Windows,
+both files are under `%LOCALAPPDATA%\usage-tracker`. The runtime directory is
+created with mode `0700`; the log and PID files use mode `0600`. `stop` removes
+an obsolete PID file and refuses to signal a process it cannot identify. These
+commands manage only the usage-tracker process; they do not manage systemd,
+launchd, or another service manager.
 
 Upgrade an installed standalone binary from the latest verified GitHub Release:
 
@@ -109,9 +119,10 @@ provider reports `not configured`; the others keep working.
   directory. Without it, the daemon searches `~/.config/codex/auth.json` then
   `~/.codex/auth.json` and uses the first file with a usable OAuth token.
 - **Claude Code**: the live `.credentials.json` uses camelCase
-  (`claudeAiOauth.accessToken` etc.). A `CLAUDE_CODE_OAUTH_TOKEN` env var is also
-  accepted as a credential; it is used as-is and is **never written to disk or
-  refreshed** (and never logged).
+  (`claudeAiOauth.accessToken` etc.). On Linux it is preferred; on macOS the
+  daemon checks the Keychain first and then the file. `CLAUDE_CODE_OAUTH_TOKEN`
+  is used only when no persisted credential is available, as-is and **never
+  written to disk or refreshed** (and never logged).
 
 ## Configuration (environment variables)
 

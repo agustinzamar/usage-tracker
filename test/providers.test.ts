@@ -346,10 +346,26 @@ describe("claude provider: real camelCase file format", () => {
     expect(onDisk.claudeAiOauth.expiresAt).toBe(123);
   });
 
-  test("CLAUDE_CODE_OAUTH_TOKEN is used as an env credential, not persisted or refreshed", async () => {
+  test("persisted file credential takes precedence over CLAUDE_CODE_OAUTH_TOKEN", () => {
     const dir = bunTmp();
-    // A different file token that must NOT be picked up.
+    // A persisted OAuth credential must win over the environment fallback.
     writeFileSync(`${dir}/.credentials.json`, JSON.stringify({ claudeAiOauth: { accessToken: "FILETOK", refreshToken: "r" } }));
+    const prev = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = "ENVTOK";
+    try {
+      const cfg = { claudeAuthDir: dir, codexAuthDir: "", opencodeDataDir: "" } as any;
+      const cred = claudeProvider.loadCredentials(cfg);
+      expect(cred?.source.type).toBe("file");
+      expect(cred?.source.path).toBe(`${dir}/.credentials.json`);
+      expect(cred?.claudeOauth?.accessToken).toBe("FILETOK");
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+      else process.env.CLAUDE_CODE_OAUTH_TOKEN = prev;
+    }
+  });
+
+  test("CLAUDE_CODE_OAUTH_TOKEN remains the fallback when the file is absent", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "usage-tracker-claude-env-"));
     const prev = process.env.CLAUDE_CODE_OAUTH_TOKEN;
     process.env.CLAUDE_CODE_OAUTH_TOKEN = "ENVTOK";
     try {
